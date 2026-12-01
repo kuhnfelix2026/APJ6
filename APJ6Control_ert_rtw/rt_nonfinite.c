@@ -7,9 +7,9 @@
  *
  * Code generation for model "APJ6Control".
  *
- * Model version              : 2.29
+ * Model version              : 2.38
  * Simulink Coder version : 25.2 (R2025b) 28-Jul-2025
- * C source code generated on : Wed Nov 25 17:19:49 2026
+ * C source code generated on : Tue Dec  1 13:22:36 2026
  *
  * Target selection: ert.tlc
  * Note: GRT includes extra infrastructure and instrumentation for prototyping
