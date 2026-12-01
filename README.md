@@ -1,4 +1,4 @@
-# CarreraUdpTest: slot car cruise control with adaptive cruise control
+# APJ6Control: slot car cruise control with adaptive cruise control
 
 A Simulink model runs on a Carrera slot car (Arduino Nano 33 IoT) and controls its speed with a PI controller. An adaptive cruise control (ACC) layer uses the car's distance sensor to slow down for an object ahead. A Python program on the laptop sends the target speed over Wi-Fi (UDP) through a web page with a slider, and logs everything the car sends back.
 
@@ -6,12 +6,11 @@ A Simulink model runs on a Carrera slot car (Arduino Nano 33 IoT) and controls i
 
 | Path | What it is |
 |---|---|
-| `CarreraUdpTest.slx` | The Simulink model. |
-| `CarreraUdpTest.slx.r2025a` | Copy of the model saved for MATLAB R2025a. |
+| `APJ6Control.slx` | The Simulink model. |
 | `APJ6_interface.h`, `apj6_car.a` | Precompiled car library, called from the model's C Caller blocks. |
 | `apj6_live_control.py` | Live control: web page with a speed slider, live chart and logging. |
 | `logs/` | Logged runs (`live_XX.csv`, `control_XX.csv`). |
-| `.gitignore` | Excludes Simulink build output (`CarreraUdpTest_ert_rtw/`, `slprj/`, `*.slxc`, `*.elf`, `*.bin`). These are recreated on every build. |
+| `.gitignore` | Excludes Simulink build output (`*_ert_rtw/`, `slprj/`, `*.slxc`, `*.elf`, `*.bin`). These are recreated on every build. |
 
 ## Hardware and car library
 
@@ -44,7 +43,7 @@ The model runs every 0.05 s. Signal flow:
 1. **`C Caller input`** (`APJ6_Car_receive_signals`) gives `set_speed`, `set_distance`, inputs `a`–`e` and `reset`.
 2. **ACC (`MATLAB Function1`, function `acc_logic`)** takes `set_speed`, `set_distance`, the distance (`APJ6_Car_get_distance`) and the measured speed (`APJ6_Car_get_speed`), and outputs the speed target `v_target`.
 3. **`Rate Limiter1`** limits how fast the target changes: rising 1500 per second, falling 5000 per second.
-4. **`Sum`** forms the speed error for the PID (see Status below).
+4. **`Sum`** forms the speed error: rate-limited target − measured speed (`APJ6_Car_get_speed`).
 5. **`Discrete PID Controller`**: parallel form, P = 0.14, I = 0.25, D = 0, forward Euler, sample time 0.05 s. Output limited to 0–150 with clamping anti-windup.
 6. **PID reset** (level): active when the rate-limited target is ≤ 0, or when the library's `reset` signal is non-zero.
 7. **`Data Type Conversion`** → **`C Caller power`** (`APJ6_Car_set_power`).
@@ -105,5 +104,4 @@ From `logs/live_00.csv` (speed control only, before the ACC was added):
 ## Status
 
 - P = 0.14 and I = 0.25 were computed from the measured car model and have not yet been tested on the car.
-- In the current model, the `Sum` block subtracts the rate-limited target from `set_speed`. The measured speed only goes to the ACC function, not to the `Sum` block.
 - The ACC has not been tested on the car. In simulation, a fixed 400 gap was too short for the car to stop behind a car that stops suddenly, because the car can only coast (power ≥ 0). The ACC also loses the car ahead in corners.
