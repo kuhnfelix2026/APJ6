@@ -7,9 +7,9 @@
  *
  * Code generation for model "APJ6Control".
  *
- * Model version              : 2.22
+ * Model version              : 2.29
  * Simulink Coder version : 25.2 (R2025b) 28-Jul-2025
- * C source code generated on : Wed Nov 25 16:49:19 2026
+ * C source code generated on : Wed Nov 25 17:19:49 2026
  *
  * Target selection: ert.tlc
  * Note: GRT includes extra infrastructure and instrumentation for prototyping
@@ -28,46 +28,46 @@ P_APJ6Control_T APJ6Control_P = {
   0,
 
   /* Mask Parameter: DiscretePIDController_D
-   * Referenced by: '<S36>/Derivative Gain'
+   * Referenced by: '<S37>/Derivative Gain'
    */
   0.0F,
 
   /* Mask Parameter: DiscretePIDController_I
-   * Referenced by: '<S40>/Integral Gain'
+   * Referenced by: '<S41>/Integral Gain'
    */
   0.25F,
 
   /* Mask Parameter: DiscretePIDController_InitialCo
-   * Referenced by: '<S38>/Filter'
+   * Referenced by: '<S39>/Filter'
    */
   0.0F,
 
   /* Mask Parameter: DiscretePIDController_Initial_k
-   * Referenced by: '<S43>/Integrator'
+   * Referenced by: '<S44>/Integrator'
    */
   0.0F,
 
   /* Mask Parameter: DiscretePIDController_LowerSatu
    * Referenced by:
-   *   '<S50>/Saturation'
-   *   '<S35>/DeadZone'
+   *   '<S51>/Saturation'
+   *   '<S36>/DeadZone'
    */
   0.0F,
 
   /* Mask Parameter: DiscretePIDController_N
-   * Referenced by: '<S46>/Filter Coefficient'
+   * Referenced by: '<S47>/Filter Coefficient'
    */
   100.0F,
 
   /* Mask Parameter: DiscretePIDController_P
-   * Referenced by: '<S48>/Proportional Gain'
+   * Referenced by: '<S49>/Proportional Gain'
    */
   0.15F,
 
   /* Mask Parameter: DiscretePIDController_UpperSatu
    * Referenced by:
-   *   '<S50>/Saturation'
-   *   '<S35>/DeadZone'
+   *   '<S51>/Saturation'
+   *   '<S36>/DeadZone'
    */
   200.0F,
 
@@ -97,7 +97,7 @@ P_APJ6Control_T APJ6Control_P = {
   "12345678",
 
   /* Computed Parameter: Constant1_Value
-   * Referenced by: '<S33>/Constant1'
+   * Referenced by: '<S34>/Constant1'
    */
   0.0F,
 
@@ -117,37 +117,37 @@ P_APJ6Control_T APJ6Control_P = {
   0.0F,
 
   /* Computed Parameter: Integrator_gainval
-   * Referenced by: '<S43>/Integrator'
+   * Referenced by: '<S44>/Integrator'
    */
   0.05F,
 
   /* Computed Parameter: Filter_gainval
-   * Referenced by: '<S38>/Filter'
+   * Referenced by: '<S39>/Filter'
    */
   0.05F,
 
   /* Computed Parameter: Clamping_zero_Value
-   * Referenced by: '<S33>/Clamping_zero'
+   * Referenced by: '<S34>/Clamping_zero'
    */
   0.0F,
 
   /* Computed Parameter: Constant_Value
-   * Referenced by: '<S33>/Constant'
+   * Referenced by: '<S34>/Constant'
    */
   1,
 
   /* Computed Parameter: Constant2_Value
-   * Referenced by: '<S33>/Constant2'
+   * Referenced by: '<S34>/Constant2'
    */
   -1,
 
   /* Computed Parameter: Constant3_Value
-   * Referenced by: '<S33>/Constant3'
+   * Referenced by: '<S34>/Constant3'
    */
   1,
 
   /* Computed Parameter: Constant4_Value
-   * Referenced by: '<S33>/Constant4'
+   * Referenced by: '<S34>/Constant4'
    */
   -1
 };

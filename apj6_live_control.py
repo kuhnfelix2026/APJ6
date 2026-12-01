@@ -63,7 +63,7 @@ def pack_command(target):
     packet_counter += 1
     millis = int((time.time() - started_at) * 1000)
     return struct.pack(PACKET_FMT, 2, packet_counter,
-                       target / SPEED_SCALE, 0.0,   # set_speed, set_distance
+                       target / SPEED_SCALE, 50,   # set_speed, set_distance
                        0.0, 0.0, 0.0, 0.0, 0.0,     # a..e
                        millis)
 

@@ -7,9 +7,9 @@
  *
  * Code generation for model "APJ6Control".
  *
- * Model version              : 2.22
+ * Model version              : 2.29
  * Simulink Coder version : 25.2 (R2025b) 28-Jul-2025
- * C source code generated on : Wed Nov 25 16:49:19 2026
+ * C source code generated on : Wed Nov 25 17:19:49 2026
  *
  * Target selection: ert.tlc
  * Note: GRT includes extra infrastructure and instrumentation for prototyping
@@ -65,15 +65,15 @@ typedef struct {
 typedef struct {
   real_T count;                        /* '<Root>/MATLAB Function1' */
   real32_T DiscreteFIRFilter_states;   /* '<Root>/Discrete FIR Filter' */
-  real32_T Integrator_DSTATE;          /* '<S43>/Integrator' */
-  real32_T Filter_DSTATE;              /* '<S38>/Filter' */
+  real32_T Integrator_DSTATE;          /* '<S44>/Integrator' */
+  real32_T Filter_DSTATE;              /* '<S39>/Filter' */
   real32_T PrevY;                      /* '<Root>/Rate Limiter1' */
   real32_T d1;                         /* '<Root>/MATLAB Function1' */
   real32_T d2;                         /* '<Root>/MATLAB Function1' */
   real32_T dprev;                      /* '<Root>/MATLAB Function1' */
   real32_T rel_f;                      /* '<Root>/MATLAB Function1' */
-  int8_T Integrator_PrevResetState;    /* '<S43>/Integrator' */
-  int8_T Filter_PrevResetState;        /* '<S38>/Filter' */
+  int8_T Integrator_PrevResetState;    /* '<S44>/Integrator' */
+  int8_T Filter_PrevResetState;        /* '<S39>/Filter' */
 } DW_APJ6Control_T;
 
 /* Parameters (default storage) */
@@ -82,36 +82,36 @@ struct P_APJ6Control_T_ {
                                       * Referenced by: '<S2>/Constant'
                                       */
   real32_T DiscretePIDController_D;   /* Mask Parameter: DiscretePIDController_D
-                                       * Referenced by: '<S36>/Derivative Gain'
+                                       * Referenced by: '<S37>/Derivative Gain'
                                        */
   real32_T DiscretePIDController_I;   /* Mask Parameter: DiscretePIDController_I
-                                       * Referenced by: '<S40>/Integral Gain'
+                                       * Referenced by: '<S41>/Integral Gain'
                                        */
   real32_T DiscretePIDController_InitialCo;
                               /* Mask Parameter: DiscretePIDController_InitialCo
-                               * Referenced by: '<S38>/Filter'
+                               * Referenced by: '<S39>/Filter'
                                */
   real32_T DiscretePIDController_Initial_k;
                               /* Mask Parameter: DiscretePIDController_Initial_k
-                               * Referenced by: '<S43>/Integrator'
+                               * Referenced by: '<S44>/Integrator'
                                */
   real32_T DiscretePIDController_LowerSatu;
                               /* Mask Parameter: DiscretePIDController_LowerSatu
                                * Referenced by:
-                               *   '<S50>/Saturation'
-                               *   '<S35>/DeadZone'
+                               *   '<S51>/Saturation'
+                               *   '<S36>/DeadZone'
                                */
   real32_T DiscretePIDController_N;   /* Mask Parameter: DiscretePIDController_N
-                                       * Referenced by: '<S46>/Filter Coefficient'
+                                       * Referenced by: '<S47>/Filter Coefficient'
                                        */
   real32_T DiscretePIDController_P;   /* Mask Parameter: DiscretePIDController_P
-                                       * Referenced by: '<S48>/Proportional Gain'
+                                       * Referenced by: '<S49>/Proportional Gain'
                                        */
   real32_T DiscretePIDController_UpperSatu;
                               /* Mask Parameter: DiscretePIDController_UpperSatu
                                * Referenced by:
-                               *   '<S50>/Saturation'
-                               *   '<S35>/DeadZone'
+                               *   '<S51>/Saturation'
+                               *   '<S36>/DeadZone'
                                */
   real32_T CompareToConstant_const;   /* Mask Parameter: CompareToConstant_const
                                        * Referenced by: '<S1>/Constant'
@@ -129,7 +129,7 @@ struct P_APJ6Control_T_ {
                                         * Referenced by: '<S4>/String Constant1'
                                         */
   real32_T Constant1_Value;            /* Computed Parameter: Constant1_Value
-                                        * Referenced by: '<S33>/Constant1'
+                                        * Referenced by: '<S34>/Constant1'
                                         */
   real32_T DiscreteFIRFilter_InitialStates;
                           /* Computed Parameter: DiscreteFIRFilter_InitialStates
@@ -143,25 +143,25 @@ struct P_APJ6Control_T_ {
                                         * Referenced by: '<Root>/Rate Limiter1'
                                         */
   real32_T Integrator_gainval;         /* Computed Parameter: Integrator_gainval
-                                        * Referenced by: '<S43>/Integrator'
+                                        * Referenced by: '<S44>/Integrator'
                                         */
   real32_T Filter_gainval;             /* Computed Parameter: Filter_gainval
-                                        * Referenced by: '<S38>/Filter'
+                                        * Referenced by: '<S39>/Filter'
                                         */
   real32_T Clamping_zero_Value;       /* Computed Parameter: Clamping_zero_Value
-                                       * Referenced by: '<S33>/Clamping_zero'
+                                       * Referenced by: '<S34>/Clamping_zero'
                                        */
   int8_T Constant_Value;               /* Computed Parameter: Constant_Value
-                                        * Referenced by: '<S33>/Constant'
+                                        * Referenced by: '<S34>/Constant'
                                         */
   int8_T Constant2_Value;              /* Computed Parameter: Constant2_Value
-                                        * Referenced by: '<S33>/Constant2'
+                                        * Referenced by: '<S34>/Constant2'
                                         */
   int8_T Constant3_Value;              /* Computed Parameter: Constant3_Value
-                                        * Referenced by: '<S33>/Constant3'
+                                        * Referenced by: '<S34>/Constant3'
                                         */
   int8_T Constant4_Value;              /* Computed Parameter: Constant4_Value
-                                        * Referenced by: '<S33>/Constant4'
+                                        * Referenced by: '<S34>/Constant4'
                                         */
 };
 
@@ -208,61 +208,62 @@ extern volatile boolean_T runModel;
  * '<S2>'   : 'APJ6Control/Compare To Constant1'
  * '<S3>'   : 'APJ6Control/Discrete PID Controller'
  * '<S4>'   : 'APJ6Control/Initialize Function'
- * '<S5>'   : 'APJ6Control/MATLAB Function1'
- * '<S6>'   : 'APJ6Control/Terminate Function'
- * '<S7>'   : 'APJ6Control/Discrete PID Controller/Anti-windup'
- * '<S8>'   : 'APJ6Control/Discrete PID Controller/D Gain'
- * '<S9>'   : 'APJ6Control/Discrete PID Controller/External Derivative'
- * '<S10>'  : 'APJ6Control/Discrete PID Controller/Filter'
- * '<S11>'  : 'APJ6Control/Discrete PID Controller/Filter ICs'
- * '<S12>'  : 'APJ6Control/Discrete PID Controller/I Gain'
- * '<S13>'  : 'APJ6Control/Discrete PID Controller/Ideal P Gain'
- * '<S14>'  : 'APJ6Control/Discrete PID Controller/Ideal P Gain Fdbk'
- * '<S15>'  : 'APJ6Control/Discrete PID Controller/Integrator'
- * '<S16>'  : 'APJ6Control/Discrete PID Controller/Integrator ICs'
- * '<S17>'  : 'APJ6Control/Discrete PID Controller/N Copy'
- * '<S18>'  : 'APJ6Control/Discrete PID Controller/N Gain'
- * '<S19>'  : 'APJ6Control/Discrete PID Controller/P Copy'
- * '<S20>'  : 'APJ6Control/Discrete PID Controller/Parallel P Gain'
- * '<S21>'  : 'APJ6Control/Discrete PID Controller/Reset Signal'
- * '<S22>'  : 'APJ6Control/Discrete PID Controller/Saturation'
- * '<S23>'  : 'APJ6Control/Discrete PID Controller/Saturation Fdbk'
- * '<S24>'  : 'APJ6Control/Discrete PID Controller/Sum'
- * '<S25>'  : 'APJ6Control/Discrete PID Controller/Sum Fdbk'
- * '<S26>'  : 'APJ6Control/Discrete PID Controller/Tracking Mode'
- * '<S27>'  : 'APJ6Control/Discrete PID Controller/Tracking Mode Sum'
- * '<S28>'  : 'APJ6Control/Discrete PID Controller/Tsamp - Integral'
- * '<S29>'  : 'APJ6Control/Discrete PID Controller/Tsamp - Ngain'
- * '<S30>'  : 'APJ6Control/Discrete PID Controller/postSat Signal'
- * '<S31>'  : 'APJ6Control/Discrete PID Controller/preInt Signal'
- * '<S32>'  : 'APJ6Control/Discrete PID Controller/preSat Signal'
- * '<S33>'  : 'APJ6Control/Discrete PID Controller/Anti-windup/Disc. Clamping Parallel'
- * '<S34>'  : 'APJ6Control/Discrete PID Controller/Anti-windup/Disc. Clamping Parallel/Dead Zone'
- * '<S35>'  : 'APJ6Control/Discrete PID Controller/Anti-windup/Disc. Clamping Parallel/Dead Zone/Enabled'
- * '<S36>'  : 'APJ6Control/Discrete PID Controller/D Gain/Internal Parameters'
- * '<S37>'  : 'APJ6Control/Discrete PID Controller/External Derivative/Error'
- * '<S38>'  : 'APJ6Control/Discrete PID Controller/Filter/Disc. Forward Euler Filter'
- * '<S39>'  : 'APJ6Control/Discrete PID Controller/Filter ICs/Internal IC - Filter'
- * '<S40>'  : 'APJ6Control/Discrete PID Controller/I Gain/Internal Parameters'
- * '<S41>'  : 'APJ6Control/Discrete PID Controller/Ideal P Gain/Passthrough'
- * '<S42>'  : 'APJ6Control/Discrete PID Controller/Ideal P Gain Fdbk/Disabled'
- * '<S43>'  : 'APJ6Control/Discrete PID Controller/Integrator/Discrete'
- * '<S44>'  : 'APJ6Control/Discrete PID Controller/Integrator ICs/Internal IC'
- * '<S45>'  : 'APJ6Control/Discrete PID Controller/N Copy/Disabled'
- * '<S46>'  : 'APJ6Control/Discrete PID Controller/N Gain/Internal Parameters'
- * '<S47>'  : 'APJ6Control/Discrete PID Controller/P Copy/Disabled'
- * '<S48>'  : 'APJ6Control/Discrete PID Controller/Parallel P Gain/Internal Parameters'
- * '<S49>'  : 'APJ6Control/Discrete PID Controller/Reset Signal/External Reset'
- * '<S50>'  : 'APJ6Control/Discrete PID Controller/Saturation/Enabled'
- * '<S51>'  : 'APJ6Control/Discrete PID Controller/Saturation Fdbk/Disabled'
- * '<S52>'  : 'APJ6Control/Discrete PID Controller/Sum/Sum_PID'
- * '<S53>'  : 'APJ6Control/Discrete PID Controller/Sum Fdbk/Disabled'
- * '<S54>'  : 'APJ6Control/Discrete PID Controller/Tracking Mode/Disabled'
- * '<S55>'  : 'APJ6Control/Discrete PID Controller/Tracking Mode Sum/Passthrough'
- * '<S56>'  : 'APJ6Control/Discrete PID Controller/Tsamp - Integral/TsSignalSpecification'
- * '<S57>'  : 'APJ6Control/Discrete PID Controller/Tsamp - Ngain/Passthrough'
- * '<S58>'  : 'APJ6Control/Discrete PID Controller/postSat Signal/Forward_Path'
- * '<S59>'  : 'APJ6Control/Discrete PID Controller/preInt Signal/Internal PreInt'
- * '<S60>'  : 'APJ6Control/Discrete PID Controller/preSat Signal/Forward_Path'
+ * '<S5>'   : 'APJ6Control/MATLAB Function'
+ * '<S6>'   : 'APJ6Control/MATLAB Function1'
+ * '<S7>'   : 'APJ6Control/Terminate Function'
+ * '<S8>'   : 'APJ6Control/Discrete PID Controller/Anti-windup'
+ * '<S9>'   : 'APJ6Control/Discrete PID Controller/D Gain'
+ * '<S10>'  : 'APJ6Control/Discrete PID Controller/External Derivative'
+ * '<S11>'  : 'APJ6Control/Discrete PID Controller/Filter'
+ * '<S12>'  : 'APJ6Control/Discrete PID Controller/Filter ICs'
+ * '<S13>'  : 'APJ6Control/Discrete PID Controller/I Gain'
+ * '<S14>'  : 'APJ6Control/Discrete PID Controller/Ideal P Gain'
+ * '<S15>'  : 'APJ6Control/Discrete PID Controller/Ideal P Gain Fdbk'
+ * '<S16>'  : 'APJ6Control/Discrete PID Controller/Integrator'
+ * '<S17>'  : 'APJ6Control/Discrete PID Controller/Integrator ICs'
+ * '<S18>'  : 'APJ6Control/Discrete PID Controller/N Copy'
+ * '<S19>'  : 'APJ6Control/Discrete PID Controller/N Gain'
+ * '<S20>'  : 'APJ6Control/Discrete PID Controller/P Copy'
+ * '<S21>'  : 'APJ6Control/Discrete PID Controller/Parallel P Gain'
+ * '<S22>'  : 'APJ6Control/Discrete PID Controller/Reset Signal'
+ * '<S23>'  : 'APJ6Control/Discrete PID Controller/Saturation'
+ * '<S24>'  : 'APJ6Control/Discrete PID Controller/Saturation Fdbk'
+ * '<S25>'  : 'APJ6Control/Discrete PID Controller/Sum'
+ * '<S26>'  : 'APJ6Control/Discrete PID Controller/Sum Fdbk'
+ * '<S27>'  : 'APJ6Control/Discrete PID Controller/Tracking Mode'
+ * '<S28>'  : 'APJ6Control/Discrete PID Controller/Tracking Mode Sum'
+ * '<S29>'  : 'APJ6Control/Discrete PID Controller/Tsamp - Integral'
+ * '<S30>'  : 'APJ6Control/Discrete PID Controller/Tsamp - Ngain'
+ * '<S31>'  : 'APJ6Control/Discrete PID Controller/postSat Signal'
+ * '<S32>'  : 'APJ6Control/Discrete PID Controller/preInt Signal'
+ * '<S33>'  : 'APJ6Control/Discrete PID Controller/preSat Signal'
+ * '<S34>'  : 'APJ6Control/Discrete PID Controller/Anti-windup/Disc. Clamping Parallel'
+ * '<S35>'  : 'APJ6Control/Discrete PID Controller/Anti-windup/Disc. Clamping Parallel/Dead Zone'
+ * '<S36>'  : 'APJ6Control/Discrete PID Controller/Anti-windup/Disc. Clamping Parallel/Dead Zone/Enabled'
+ * '<S37>'  : 'APJ6Control/Discrete PID Controller/D Gain/Internal Parameters'
+ * '<S38>'  : 'APJ6Control/Discrete PID Controller/External Derivative/Error'
+ * '<S39>'  : 'APJ6Control/Discrete PID Controller/Filter/Disc. Forward Euler Filter'
+ * '<S40>'  : 'APJ6Control/Discrete PID Controller/Filter ICs/Internal IC - Filter'
+ * '<S41>'  : 'APJ6Control/Discrete PID Controller/I Gain/Internal Parameters'
+ * '<S42>'  : 'APJ6Control/Discrete PID Controller/Ideal P Gain/Passthrough'
+ * '<S43>'  : 'APJ6Control/Discrete PID Controller/Ideal P Gain Fdbk/Disabled'
+ * '<S44>'  : 'APJ6Control/Discrete PID Controller/Integrator/Discrete'
+ * '<S45>'  : 'APJ6Control/Discrete PID Controller/Integrator ICs/Internal IC'
+ * '<S46>'  : 'APJ6Control/Discrete PID Controller/N Copy/Disabled'
+ * '<S47>'  : 'APJ6Control/Discrete PID Controller/N Gain/Internal Parameters'
+ * '<S48>'  : 'APJ6Control/Discrete PID Controller/P Copy/Disabled'
+ * '<S49>'  : 'APJ6Control/Discrete PID Controller/Parallel P Gain/Internal Parameters'
+ * '<S50>'  : 'APJ6Control/Discrete PID Controller/Reset Signal/External Reset'
+ * '<S51>'  : 'APJ6Control/Discrete PID Controller/Saturation/Enabled'
+ * '<S52>'  : 'APJ6Control/Discrete PID Controller/Saturation Fdbk/Disabled'
+ * '<S53>'  : 'APJ6Control/Discrete PID Controller/Sum/Sum_PID'
+ * '<S54>'  : 'APJ6Control/Discrete PID Controller/Sum Fdbk/Disabled'
+ * '<S55>'  : 'APJ6Control/Discrete PID Controller/Tracking Mode/Disabled'
+ * '<S56>'  : 'APJ6Control/Discrete PID Controller/Tracking Mode Sum/Passthrough'
+ * '<S57>'  : 'APJ6Control/Discrete PID Controller/Tsamp - Integral/TsSignalSpecification'
+ * '<S58>'  : 'APJ6Control/Discrete PID Controller/Tsamp - Ngain/Passthrough'
+ * '<S59>'  : 'APJ6Control/Discrete PID Controller/postSat Signal/Forward_Path'
+ * '<S60>'  : 'APJ6Control/Discrete PID Controller/preInt Signal/Internal PreInt'
+ * '<S61>'  : 'APJ6Control/Discrete PID Controller/preSat Signal/Forward_Path'
  */
 #endif                                 /* APJ6Control_h_ */
