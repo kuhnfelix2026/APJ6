@@ -1,5 +1,5 @@
 # Simulink build output (recreated on every build)
-CarreraUdpTest_ert_rtw/
+*_ert_rtw/
 slprj/
 *.slxc
 *.elf
