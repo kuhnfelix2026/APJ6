@@ -15,6 +15,8 @@ Then open http://localhost:8000 in your browser (it opens automatically).
   Every packet during the test is also saved to logs/test_<name>_XX.csv.
 - Test steps can also be typed in on the page ("speed X for Y seconds"),
   run straight away, and saved as a test file in the tests/ folder.
+- The Logs tab shows any CSV from the logs/ folder as a chart (zoom, pan,
+  read values under the mouse, car restarts marked).
 - Safety: if the web page stops talking to this program for STALE_PAGE_S
   seconds (tab closed, laptop asleep), the target is set to 0.
   Ctrl+C also sends a stop before exiting.
@@ -24,6 +26,7 @@ import argparse
 import csv
 import glob
 import json
+import math
 import os
 import socket
 import struct
@@ -85,6 +88,72 @@ def pack_command(target, set_distance=0.0, inputs=(0.0, 0.0, 0.0, 0.0, 0.0)):
 
 LOG_HEADER = ("car_id,millis,set_speed,set_distance,in_a,in_b,in_c,in_d,in_e,"
               "speed,distance,out_a,out_b,out_c,out_d,out_e")
+
+
+# ---------------------------------------------------------------- log viewer
+
+def list_logs():
+    """All CSV files in the logs folder, newest first."""
+    out = []
+    if os.path.isdir(LOG_DIR):
+        for name in os.listdir(LOG_DIR):
+            path = os.path.join(LOG_DIR, name)
+            if name.lower().endswith(".csv") and os.path.isfile(path):
+                st = os.stat(path)
+                out.append({"name": name, "size": st.st_size, "mtime": st.st_mtime})
+    out.sort(key=lambda f: f["mtime"], reverse=True)
+    return out
+
+
+def read_log(name):
+    """Read one log file for the chart.
+
+    Time axis: the car's millis, so gaps show up. When millis jumps back
+    (the car restarted) or makes a big jump, the step counts as 50 ms and the
+    time is saved in 'restarts' so the page can mark it.
+    """
+    if name not in {f["name"] for f in list_logs()}:
+        raise ValueError("unknown log file")
+    with open(os.path.join(LOG_DIR, name), newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        raise ValueError("empty file")
+    header = [h.strip() for h in rows[0]]
+    data = {h: [] for h in header}
+    t, restarts = [], []
+    t_now, last_ms = 0.0, None
+    ms_col = header.index("millis") if "millis" in header else None
+    for row in rows[1:]:
+        if len(row) < len(header) or not any(c.strip() for c in row):
+            continue                       # half-written last line or empty line
+        if ms_col is not None:
+            try:
+                ms = float(row[ms_col])
+            except ValueError:
+                ms = None
+            if last_ms is not None and ms is not None:
+                step = ms - last_ms
+                if step < 0:
+                    restarts.append(round(t_now + 0.05, 3))
+                if 0 <= step < 2000:
+                    t_now += step / 1000.0
+                else:
+                    t_now += 0.05
+            elif last_ms is not None:
+                t_now += 0.05
+            last_ms = ms if ms is not None else last_ms
+        elif t:
+            t_now += 0.05
+        t.append(round(t_now, 3))
+        for h, c in zip(header, row):
+            try:
+                v = float(c)
+                data[h].append(round(v, 2) if math.isfinite(v) else None)
+            except ValueError:
+                data[h].append(None)
+    numeric = [h for h in header if any(v is not None for v in data[h])]
+    return {"ok": True, "name": name, "rows": len(t), "t": t, "restarts": restarts,
+            "columns": numeric, "data": {h: data[h] for h in numeric}}
 
 
 # ---------------------------------------------------------------- test cases
@@ -357,10 +426,28 @@ PAGE = r"""<!DOCTYPE html>
   tr.current td { background:color-mix(in srgb, var(--target) 14%, transparent); }
   button.primary { background:var(--target); border-color:var(--target); color:#fff; }
   .x { padding:4px 10px; }
+  .tabs { display:flex; gap:4px; margin-bottom:16px; border-bottom:1px solid var(--line); }
+  .tabs button { border:none; border-bottom:2px solid transparent; border-radius:0; background:none; padding:8px 14px; color:var(--muted); }
+  .tabs button.on { color:var(--text); border-bottom-color:var(--target); }
+  #lchart1 { height:320px; } #lchart2 { height:200px; }
+  .lcanvas { cursor:crosshair; touch-action:none; }
+  .cols { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:6px 14px; margin-top:14px; font-size:14px; }
+  .cols label { display:flex; align-items:center; gap:8px; }
+  .cols .sw { width:12px; height:12px; border-radius:3px; flex:none; }
+  .cols select { font:inherit; font-size:13px; padding:3px 4px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  .cols .nm { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #readout { font-size:13px; color:var(--muted); min-height:20px; margin-top:8px; font-variant-numeric:tabular-nums; }
+  #readout b { font-weight:500; color:var(--text); }
 </style></head><body><main>
   <h1>APJ6 live speed control</h1>
   <div class="sub"><span id="dot" class="dot"></span><span id="conn">Waiting for car…</span> · logging to <span id="log"></span></div>
 
+  <div class="tabs" role="tablist">
+    <button id="tabbtn-live" class="on" role="tab">Live</button>
+    <button id="tabbtn-logs" role="tab">Logs</button>
+  </div>
+
+  <div id="tab-live">
   <div class="card">
     <div class="row">
       <div class="big" id="tval">0</div>
@@ -417,6 +504,31 @@ PAGE = r"""<!DOCTYPE html>
       <span style="--c:var(--power)">Power ×10</span>
     </div>
   </div>
+  </div>
+
+  <div id="tab-logs" hidden>
+    <div class="card">
+      <div class="row" style="gap:8px">
+        <select id="logfile" class="inp" style="flex:1;min-width:220px" aria-label="Log file"></select>
+        <button id="logopen" class="primary">Open</button>
+        <button id="logrefresh">Refresh list</button>
+      </div>
+      <div class="hint" id="loginfo">Pick a log file from the logs folder. The newest is at the top.</div>
+      <div class="cols" id="logcols"></div>
+      <div class="hint">For each column choose the top chart, the bottom chart or off. out_a–out_e are named the way the current Simulink model uses them; older logs may have used them for something else.</div>
+    </div>
+    <div class="card">
+      <div class="row" style="gap:8px;margin-bottom:10px">
+        <button id="zoomin">Zoom in</button><button id="zoomout">Zoom out</button>
+        <button id="panleft" aria-label="Move left">◀</button><button id="panright" aria-label="Move right">▶</button>
+        <button id="zoomreset">Whole log</button>
+        <span class="hint" style="margin:0">Drag across a chart to zoom in, scroll to zoom, double-click for the whole log. Red dashed lines are car restarts.</span>
+      </div>
+      <canvas id="lchart1" class="lcanvas"></canvas>
+      <canvas id="lchart2" class="lcanvas" style="margin-top:10px"></canvas>
+      <div id="readout"></div>
+    </div>
+  </div>
 </main>
 <script>
 const slider = document.getElementById('slider');
@@ -438,6 +550,7 @@ document.addEventListener('keydown', e => {
   const tag = e.target.tagName;
   if ((tag === 'INPUT' && e.target.type !== 'range') || tag === 'SELECT' || tag === 'TEXTAREA') return;  // typing in a field
   if (e.code === 'Space') { e.preventDefault(); setTarget(0, true); }
+  else if (document.getElementById('tab-live').hidden) return;
   else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); setTarget(+slider.value + 10); }
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); setTarget(+slider.value - 10); }
 });
@@ -586,6 +699,220 @@ async function poll() {
   }
   setTimeout(poll, 200);
 }
+// ---- tabs
+function showTab(name) {
+  for (const n of ['live', 'logs']) {
+    document.getElementById('tab-' + n).hidden = n !== name;
+    document.getElementById('tabbtn-' + n).classList.toggle('on', n === name);
+  }
+  if (name === 'logs') { if (!logSel.options.length) loadLogList(); drawLogs(); }
+}
+document.getElementById('tabbtn-live').addEventListener('click', () => showTab('live'));
+document.getElementById('tabbtn-logs').addEventListener('click', () => showTab('logs'));
+
+// ---- log viewer
+const logSel = document.getElementById('logfile');
+const LABELS = {
+  set_speed: 'set_speed (sent target)', speed: 'speed (measured)', distance: 'distance (raw sensor)',
+  set_distance: 'set_distance (sent gap)', out_a: 'out_a (filtered distance)', out_b: 'out_b (set speed in car)',
+  out_c: 'out_c (PID output)', out_d: 'out_d (power)', out_e: 'out_e (battery V)',
+  test_time: 'test_time (s)', test_step: 'test_step', millis: 'millis (car clock)', car_id: 'car_id' };
+const DEFAULT_PLACE = { set_speed: 1, speed: 1, out_d: 2, out_c: 2 };
+const COLORS = ['#7f77dd', '#1d9e75', '#d85a30', '#2f80ed', '#c9a227', '#c0392b', '#8e44ad', '#16a085',
+                '#e67e22', '#7f8c8d', '#2c3e50', '#d35400', '#27ae60', '#9b59b6', '#34495e', '#e84393'];
+let LOG = null, place = {}, view = null, hoverT = null, drag = null;
+
+function fmtSize(b) { return b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' kB'; }
+async function loadLogList() {
+  try {
+    const files = await (await fetch('/logs')).json();
+    const keep = logSel.value;
+    logSel.innerHTML = files.length
+      ? files.map(f => `<option value="${f.name}">${f.name}  ·  ${new Date(f.mtime * 1000).toLocaleString()}  ·  ${fmtSize(f.size)}</option>`).join('')
+      : '<option value="">no logs found</option>';
+    if (keep && files.some(f => f.name === keep)) logSel.value = keep;
+  } catch (e) { document.getElementById('loginfo').textContent = 'Could not read the log list.'; }
+}
+document.getElementById('logrefresh').addEventListener('click', loadLogList);
+document.getElementById('logopen').addEventListener('click', openLog);
+logSel.addEventListener('dblclick', openLog);
+
+async function openLog() {
+  const name = logSel.value; if (!name) return;
+  const info = document.getElementById('loginfo');
+  info.textContent = 'Loading ' + name + '…';
+  try {
+    const j = await (await fetch('/logs/read?name=' + encodeURIComponent(name))).json();
+    if (!j.ok) { info.textContent = 'Could not open: ' + j.message; return; }
+    LOG = j;
+    const n = j.t.length, dur = n ? j.t[n - 1] : 0;
+    info.textContent = `${j.name}: ${n} rows, ${(dur / 60).toFixed(1)} min` +
+      (j.restarts.length ? `, ${j.restarts.length} car restart${j.restarts.length > 1 ? 's' : ''}` : ', no car restarts');
+    // keep the user's choices for columns that exist, defaults for the rest
+    const newPlace = {};
+    j.columns.forEach(c => newPlace[c] = (c in place) ? place[c] : (DEFAULT_PLACE[c] || 0));
+    place = newPlace;
+    buildColumnPicker();
+    view = n ? [j.t[0], Math.max(j.t[n - 1], j.t[0] + 1)] : [0, 1];
+    hoverT = null;
+    drawLogs();
+  } catch (e) { info.textContent = 'Could not open ' + name + '.'; }
+}
+
+function colColor(c) { return COLORS[LOG.columns.indexOf(c) % COLORS.length]; }
+function buildColumnPicker() {
+  const box = document.getElementById('logcols');
+  box.innerHTML = '';
+  LOG.columns.forEach(c => {
+    const lab = document.createElement('label');
+    lab.innerHTML = `<span class="sw" style="background:${colColor(c)}"></span><span class="nm" title="${LABELS[c] || c}">${LABELS[c] || c}</span>
+      <select aria-label="Chart for ${c}"><option value="0">off</option><option value="1">top</option><option value="2">bottom</option></select>`;
+    const s = lab.querySelector('select');
+    s.value = String(place[c] || 0);
+    s.addEventListener('change', () => { place[c] = +s.value; drawLogs(); });
+    box.appendChild(lab);
+  });
+}
+
+// index of the first sample with t >= v (binary search)
+function lowerIdx(t, v) { let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] < v) lo = m + 1; else hi = m; } return lo; }
+function niceStep(range, target) {
+  const raw = range / target, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+const LM = 52, RM = 10, TM = 8, BM = 22;   // chart margins
+
+function drawPanel(canvas, panel) {
+  const c2 = canvas.getContext('2d'), dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  if (!W) return;
+  canvas.width = W * dpr; canvas.height = H * dpr; c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c2.clearRect(0, 0, W, H);
+  c2.font = '11px system-ui'; c2.lineWidth = 1;
+  if (!LOG) { c2.fillStyle = css('--muted'); c2.fillText('No log opened yet.', LM, H / 2); return; }
+  const cols = LOG.columns.filter(c => place[c] === panel);
+  const t = LOG.t, i0 = Math.max(0, lowerIdx(t, view[0]) - 1), i1 = Math.min(t.length, lowerIdx(t, view[1]) + 1);
+  // y range from the visible data
+  let lo = Infinity, hi = -Infinity;
+  cols.forEach(c => { const d = LOG.data[c]; for (let i = i0; i < i1; i++) { const v = d[i]; if (v !== null) { if (v < lo) lo = v; if (v > hi) hi = v; } } });
+  if (!isFinite(lo)) { lo = 0; hi = 1; }
+  if (lo > 0 && lo < 0.25 * hi) lo = 0;
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.05; lo -= lo === 0 ? 0 : pad; hi += pad;
+  const pw = W - LM - RM, ph = H - TM - BM;
+  const x = v => LM + (v - view[0]) / (view[1] - view[0]) * pw;
+  const y = v => TM + (1 - (v - lo) / (hi - lo)) * ph;
+  // grid
+  c2.strokeStyle = css('--line'); c2.fillStyle = css('--muted');
+  const ys = niceStep(hi - lo, 5);
+  for (let v = Math.ceil(lo / ys) * ys; v <= hi; v += ys) {
+    c2.beginPath(); c2.moveTo(LM, y(v)); c2.lineTo(W - RM, y(v)); c2.stroke();
+    c2.fillText(+v.toFixed(6), 4, y(v) + 4);
+  }
+  const xs = niceStep(view[1] - view[0], 8);
+  for (let v = Math.ceil(view[0] / xs) * xs; v <= view[1]; v += xs) {
+    c2.beginPath(); c2.moveTo(x(v), TM); c2.lineTo(x(v), H - BM); c2.stroke();
+    c2.fillText(+v.toFixed(2) + 's', x(v) - 10, H - 6);
+  }
+  // restarts
+  c2.save(); c2.setLineDash([5, 4]); c2.strokeStyle = '#c0392b';
+  LOG.restarts.forEach(r => { if (r >= view[0] && r <= view[1]) { c2.beginPath(); c2.moveTo(x(r), TM); c2.lineTo(x(r), H - BM); c2.stroke(); } });
+  c2.restore();
+  // series (min/max per pixel column when there are many points)
+  c2.save(); c2.beginPath(); c2.rect(LM, TM, pw, ph); c2.clip();
+  cols.forEach(c => {
+    const d = LOG.data[c];
+    c2.strokeStyle = colColor(c); c2.lineWidth = 1.4; c2.beginPath();
+    let pen = false;
+    if (i1 - i0 > 3 * pw) {
+      let col = -1, mn = 0, mx = 0;
+      const flush = () => { if (col >= 0) { const px = LM + col + 0.5; if (pen) c2.lineTo(px, y(mx)); else c2.moveTo(px, y(mx)); c2.lineTo(px, y(mn)); pen = true; } };
+      for (let i = i0; i < i1; i++) {
+        const v = d[i]; if (v === null) continue;
+        const cc = Math.floor(x(t[i]) - LM);
+        if (cc !== col) { flush(); col = cc; mn = mx = v; } else { if (v < mn) mn = v; if (v > mx) mx = v; }
+      }
+      flush();
+    } else {
+      for (let i = i0; i < i1; i++) {
+        const v = d[i]; if (v === null) { pen = false; continue; }
+        if (pen) c2.lineTo(x(t[i]), y(v)); else c2.moveTo(x(t[i]), y(v));
+        pen = true;
+      }
+    }
+    c2.stroke();
+  });
+  // drag selection and hover line
+  if (drag && drag.moved) {
+    c2.fillStyle = 'rgba(127,119,221,0.15)';
+    const a = x(Math.min(drag.t0, drag.t1)), b = x(Math.max(drag.t0, drag.t1));
+    c2.fillRect(a, TM, b - a, ph);
+  }
+  if (hoverT !== null && hoverT >= view[0] && hoverT <= view[1]) {
+    c2.strokeStyle = css('--muted'); c2.beginPath(); c2.moveTo(x(hoverT), TM); c2.lineTo(x(hoverT), H - BM); c2.stroke();
+  }
+  c2.restore();
+  if (!cols.length) { c2.fillStyle = css('--muted'); c2.fillText(panel === 1 ? 'Top chart: no columns chosen' : 'Bottom chart: no columns chosen', LM + 8, TM + 16); }
+}
+
+function drawLogs() {
+  if (document.getElementById('tab-logs').hidden) return;
+  drawPanel(document.getElementById('lchart1'), 1);
+  drawPanel(document.getElementById('lchart2'), 2);
+  const ro = document.getElementById('readout');
+  if (!LOG || hoverT === null) { ro.innerHTML = LOG ? 'Move the mouse over a chart to read the values.' : ''; return; }
+  let i = lowerIdx(LOG.t, hoverT);
+  if (i >= LOG.t.length) i = LOG.t.length - 1;
+  if (i > 0 && Math.abs(LOG.t[i - 1] - hoverT) < Math.abs(LOG.t[i] - hoverT)) i--;
+  const shown = LOG.columns.filter(c => place[c]);
+  ro.innerHTML = `<b>t = ${LOG.t[i].toFixed(2)} s</b> (row ${i + 2})  ` + shown.map(c => {
+    const v = LOG.data[c][i];
+    return `<span style="color:${colColor(c)}">■</span> ${c} <b>${v === null ? '–' : +v.toFixed(2)}</b>`;
+  }).join('   ');
+}
+
+function setView(a, b) {
+  if (!LOG || !LOG.t.length) return;
+  const t0 = LOG.t[0], t1 = Math.max(LOG.t[LOG.t.length - 1], t0 + 1), minSpan = 0.5;
+  let span = Math.max(minSpan, Math.min(b - a, t1 - t0));
+  a = Math.max(t0, Math.min(a, t1 - span));
+  view = [a, a + span];
+  drawLogs();
+}
+function zoom(f, center) {
+  if (!view) return;
+  const c = center === undefined ? (view[0] + view[1]) / 2 : center;
+  setView(c - (c - view[0]) * f, c + (view[1] - c) * f);
+}
+document.getElementById('zoomin').addEventListener('click', () => zoom(0.5));
+document.getElementById('zoomout').addEventListener('click', () => zoom(2));
+document.getElementById('zoomreset').addEventListener('click', () => LOG && setView(-Infinity, Infinity));
+document.getElementById('panleft').addEventListener('click', () => view && setView(view[0] - (view[1] - view[0]) * 0.4, view[1] - (view[1] - view[0]) * 0.4));
+document.getElementById('panright').addEventListener('click', () => view && setView(view[0] + (view[1] - view[0]) * 0.4, view[1] + (view[1] - view[0]) * 0.4));
+
+function tAt(canvas, clientX) {
+  const r = canvas.getBoundingClientRect(), pw = r.width - LM - RM;
+  const f = Math.max(0, Math.min(1, (clientX - r.left - LM) / pw));
+  return view[0] + f * (view[1] - view[0]);
+}
+document.querySelectorAll('.lcanvas').forEach(cv => {
+  cv.addEventListener('pointerdown', e => { if (!LOG) return; cv.setPointerCapture(e.pointerId); const t0 = tAt(cv, e.clientX); drag = {t0, t1: t0, x0: e.clientX, moved: false}; });
+  cv.addEventListener('pointermove', e => {
+    if (!LOG) return;
+    hoverT = tAt(cv, e.clientX);
+    if (drag) { drag.t1 = hoverT; drag.moved = drag.moved || Math.abs(e.clientX - drag.x0) > 4; }
+    drawLogs();
+  });
+  cv.addEventListener('pointerup', () => {
+    if (drag && drag.moved) setView(Math.min(drag.t0, drag.t1), Math.max(drag.t0, drag.t1));
+    drag = null; drawLogs();
+  });
+  cv.addEventListener('pointerleave', () => { if (!drag) { hoverT = null; drawLogs(); } });
+  cv.addEventListener('dblclick', () => LOG && setView(-Infinity, Infinity));
+  cv.addEventListener('wheel', e => { if (!LOG) return; e.preventDefault(); zoom(e.deltaY > 0 ? 1.25 : 0.8, tAt(cv, e.clientX)); }, {passive: false});
+});
+window.addEventListener('resize', drawLogs);
+
 fetch('/set', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({target: 0, initial: true})});
 poll();
 </script></body></html>
@@ -610,6 +937,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, PAGE, "text/html; charset=utf-8")
         elif self.path == "/tests":
             self._send(200, json.dumps(list_tests()), "application/json")
+        elif self.path == "/logs":
+            self._send(200, json.dumps(list_logs()), "application/json")
+        elif self.path.startswith("/logs/read?name="):
+            from urllib.parse import unquote
+            name = unquote(self.path.split("=", 1)[1])
+            try:
+                body = read_log(name)
+            except (OSError, ValueError) as err:
+                body = {"ok": False, "message": str(err)}
+            self._send(200, json.dumps(body, separators=(",", ":")), "application/json")
         elif self.path.startswith("/test/load?file="):
             from urllib.parse import unquote
             path = unquote(self.path.split("=", 1)[1])
