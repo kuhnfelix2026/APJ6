@@ -10,11 +10,19 @@ Then open http://localhost:8000 in your browser (it opens automatically).
 - Sends the current target back to the car after every packet it receives
   (like --echo), so the car's 2 s command timeout never triggers.
 - Logs every packet to logs/live_XX.csv in the same format as the test logs.
+- Can run a test case (a CSV in the same format as control.csv) from the page,
+  or straight away with:  python apj6_live_control.py --test control.csv
+  Every packet during the test is also saved to logs/test_<name>_XX.csv.
+- Test steps can also be typed in on the page ("speed X for Y seconds"),
+  run straight away, and saved as a test file in the tests/ folder.
 - Safety: if the web page stops talking to this program for STALE_PAGE_S
   seconds (tab closed, laptop asleep), the target is set to 0.
   Ctrl+C also sends a stop before exiting.
 """
 
+import argparse
+import csv
+import glob
 import json
 import os
 import socket
@@ -31,6 +39,8 @@ MAX_TARGET = 1300       # highest target the slider allows (car tops out around 
 STALE_PAGE_S = 2.0      # stop the car if the page is silent this long
 HISTORY_S = 20          # seconds of data kept for the chart
 PACKET_FMT = "<IIfffffffI"
+TEST_DIR = "tests"      # where test files typed in on the page are saved
+MAX_STEP_S = 600        # longest allowed single step
 
 lock = threading.Lock()
 state = {
@@ -41,7 +51,12 @@ state = {
     "latest": None,
     "history": [],            # [t, target, speed, power, car_target]
     "log_name": "",
+    "set_distance": 0.0,      # sent to the car (0 = ACC uses its own gap)
+    "inputs": [0.0] * 5,      # spare inputs a..e sent to the car
+    "test": None,             # info about the running / last test case
+    "test_log": None,         # open file of the running test
 }
+test_stop = threading.Event()
 started_at = time.time()
 packet_counter = 0
 
@@ -58,20 +73,197 @@ def pick_log_name(base="live"):
     return os.path.join(LOG_DIR, f"{base}_99.csv")
 
 
-def pack_command(target):
+def pack_command(target, set_distance=0.0, inputs=(0.0, 0.0, 0.0, 0.0, 0.0)):
     global packet_counter
     packet_counter += 1
     millis = int((time.time() - started_at) * 1000)
     return struct.pack(PACKET_FMT, 2, packet_counter,
-                       target / SPEED_SCALE, 0.0,  # set_speed, set_distance (0 = ACC uses its own time gap)
-                       0.0, 0.0, 0.0, 0.0, 0.0,     # a..e
+                       target / SPEED_SCALE, set_distance,  # set_speed, set_distance (0 = ACC uses its own gap)
+                       *[float(x) for x in inputs],         # a..e
                        millis)
+
+
+LOG_HEADER = ("car_id,millis,set_speed,set_distance,in_a,in_b,in_c,in_d,in_e,"
+              "speed,distance,out_a,out_b,out_c,out_d,out_e")
+
+
+# ---------------------------------------------------------------- test cases
+def list_tests():
+    """CSV files in the project folder (and an optional tests/ folder) that look like test cases."""
+    found = []
+    for path in sorted(glob.glob("*.csv") + glob.glob(os.path.join("tests", "*.csv"))):
+        try:
+            with open(path, newline="") as f:
+                header = f.readline().lower()
+            if "delay" in header and "set_speed" in header:
+                found.append(path.replace(os.sep, "/"))
+        except OSError:
+            pass
+    return found
+
+
+def read_test(path):
+    """Rows of (duration s, set_speed, set_distance, [a..e]). Blank lines are skipped."""
+    steps = []
+    with open(path, newline="") as f:
+        reader = csv.reader(f)
+        next(reader, None)                       # header
+        for n, row in enumerate(reader, start=2):
+            values = [x.strip() for x in row if x.strip() != ""]
+            if not values:
+                continue
+            try:
+                nums = [float(x) for x in values]
+            except ValueError:
+                raise ValueError(f"{path}, line {n}: not a number: {row}")
+            if len(nums) < 2:
+                raise ValueError(f"{path}, line {n}: needs at least delay and set_speed")
+            nums += [0.0] * (8 - len(nums))
+            steps.append((nums[0] / 1000.0, nums[1], nums[2], nums[3:8]))
+    if not steps:
+        raise ValueError(f"{path} has no test steps")
+    return steps
+
+
+def set_command(target, set_distance=0.0, inputs=(0.0,) * 5):
+    with lock:
+        state["target"] = max(0.0, min(float(MAX_TARGET), float(target)))
+        state["set_distance"] = float(set_distance)
+        state["inputs"] = [float(x) for x in inputs]
+
+
+def close_test_log(status):
+    with lock:
+        if state["test_log"] is not None:
+            state["test_log"].close()
+            state["test_log"] = None
+        if state["test"] is not None:
+            state["test"]["status"] = status
+            state["test"]["running"] = False
+
+
+def safe_name(name):
+    keep = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in str(name).strip())
+    return keep[:40] or "manual"
+
+
+def steps_from_json(raw):
+    """Steps typed in on the page: [{duration, speed, distance}] -> runner format."""
+    steps = []
+    for n, st in enumerate(raw, start=1):
+        try:
+            dur = float(st["duration"])
+            speed = float(st["speed"])
+            dist = float(st.get("distance") or 0)
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"step {n}: duration and speed must be numbers")
+        if not 0.05 <= dur <= MAX_STEP_S:
+            raise ValueError(f"step {n}: duration must be between 0.05 and {MAX_STEP_S} s")
+        if not 0 <= speed <= MAX_TARGET:
+            raise ValueError(f"step {n}: speed must be between 0 and {MAX_TARGET}")
+        if not 0 <= dist <= 1500:
+            raise ValueError(f"step {n}: gap must be between 0 and 1500")
+        steps.append((dur, speed, dist, [0.0] * 5))
+    if not steps:
+        raise ValueError("add at least one step")
+    return steps
+
+
+def save_test(name, steps):
+    os.makedirs(TEST_DIR, exist_ok=True)
+    path = os.path.join(TEST_DIR, safe_name(name) + ".csv")
+    with open(path, "w", newline="") as f:
+        f.write("delay, set_speed, set_distance, a, b, c, d, e\n")
+        for dur, speed, dist, inputs in steps:
+            f.write(f"{round(dur * 1000)}, {speed:g}, {dist:g}, " + ", ".join(f"{x:g}" for x in inputs) + "\n")
+    return path.replace(os.sep, "/")
+
+
+def run_test(path, steps=None, name=None):
+    """Runs in its own thread: plays the test step by step and logs it to its own file.
+    Either `path` (a test CSV) or `steps` + `name` (typed in on the page)."""
+    if steps is None:
+        try:
+            steps = read_test(path)
+        except (OSError, ValueError) as err:
+            with lock:
+                state["test"] = {"file": path, "running": False, "status": f"error: {err}"}
+            print(f"Test not started: {err}")
+            return
+        stem = os.path.splitext(os.path.basename(path))[0]
+    else:
+        stem = safe_name(name)
+        path = f"{stem} (typed in)"
+    total = sum(s[0] for s in steps)
+    log_name = pick_log_name(f"test_{stem}")
+    with lock:
+        state["test"] = {"file": path, "running": True, "status": "waiting for car",
+                         "step": 0, "steps": len(steps), "elapsed": 0.0, "total": total,
+                         "log_name": log_name, "set_speed": 0.0}
+
+    # wait (max 30 s) until a car is sending
+    t0 = time.time()
+    while time.time() - state["last_rx"] > 0.5:
+        if test_stop.is_set() or time.time() - t0 > 30:
+            close_test_log("stopped" if test_stop.is_set() else "no car found within 30 s")
+            return
+        time.sleep(0.1)
+
+    with lock:
+        f = open(log_name, "w", newline="", buffering=1)   # line-buffered: survives a crash
+        f.write(LOG_HEADER + ",test_time,test_step\n")
+        state["test_log"] = f
+        state["test"].update(status="running", started=time.time())
+    print(f"Test {path} started ({len(steps)} steps, {total:.1f} s), saving to {log_name}")
+
+    start = time.time()
+    end_of_step = start
+    for i, (dur, speed, dist, inputs) in enumerate(steps, start=1):
+        set_command(speed, dist, inputs)
+        with lock:
+            state["test"].update(step=i, set_speed=speed)
+        end_of_step += dur
+        while time.time() < end_of_step:
+            if test_stop.is_set():
+                # whoever stopped the test (Stop button, Space, slider, page closed) set the new target
+                time.sleep(1.0)                 # log the car slowing down
+                close_test_log("stopped")
+                print("Test stopped")
+                return
+            with lock:
+                state["test"]["elapsed"] = time.time() - start
+            time.sleep(0.02)
+
+    set_command(0.0)                            # make sure the car stops at the end
+    time.sleep(1.0)
+    with lock:
+        state["test"]["elapsed"] = total
+    close_test_log("finished")
+    print(f"Test finished, saved to {log_name}")
+
+
+def start_test(path=None, steps=None, name=None):
+    with lock:
+        if state["test"] and state["test"].get("running"):
+            return False, "a test is already running"
+    if steps is None and not os.path.isfile(path):
+        return False, f"file not found: {path}"
+    test_stop.clear()
+    threading.Thread(target=run_test, args=(path, steps, name), daemon=True).start()
+    return True, "started"
+
+
+def stop_test():
+    with lock:
+        running = bool(state["test"] and state["test"].get("running"))
+    if running:
+        test_stop.set()
+    return running
 
 
 def udp_loop(sock, log_name):
     with open(log_name, "w", newline="") as f:
-        f.write("car_id,millis,set_speed,set_distance,in_a,in_b,in_c,in_d,in_e,"
-                "speed,distance,out_a,out_b,out_c,out_d,out_e\n")
+        f.write(LOG_HEADER + "\n")
     while True:
         try:
             message, address = sock.recvfrom(1024)
@@ -89,27 +281,40 @@ def udp_loop(sock, log_name):
             if now - state["last_page"] > STALE_PAGE_S and state["target"] != 0:
                 print("Web page went quiet: target set to 0")
                 state["target"] = 0.0
+                if state["test"] and state["test"].get("running"):
+                    test_stop.set()
             target = state["target"]
+            set_distance = state["set_distance"]
+            inputs = list(state["inputs"])
+            test_log = state["test_log"]
+            test_info = state["test"]
             if address not in state["cars"]:
                 state["cars"].append(address)
                 print(f"Car connected from {address}")
             state["last_rx"] = now
             state["latest"] = {
                 "car_id": car_id, "speed": speed, "distance": distance,
-                "power": c, "car_target": b * SPEED_SCALE, "battery": e,
+                "power": d, "car_target": b * SPEED_SCALE, "battery": e,
             }
             t = round(now - started_at, 2)
-            state["history"].append([t, target, round(speed), round(c, 1), b * SPEED_SCALE])
+            state["history"].append([t, target, round(speed), round(d, 1), b * SPEED_SCALE])
             cutoff = t - HISTORY_S
             while state["history"] and state["history"][0][0] < cutoff:
                 state["history"].pop(0)
 
         # reply with the current target (keeps the car's timeout fed, one packet per packet)
-        sock.sendto(pack_command(target), address)
+        sock.sendto(pack_command(target, set_distance, inputs), address)
 
+        line = (f"{car_id},{millis},{target / SPEED_SCALE},{set_distance},"
+                + ",".join(f"{x:g}" for x in inputs)
+                + f",{speed},{distance},{a},{b},{c},{d},{e}")
         with open(log_name, "a", newline="") as f:
-            f.write(f"{car_id},{millis},{target / SPEED_SCALE},0,0,0,0,0,0,"
-                    f"{speed},{distance},{a},{b},{c},{d},{e}\n")
+            f.write(line + "\n")
+        if test_log is not None:
+            with lock:
+                if state["test_log"] is test_log and not test_log.closed:
+                    test_t = now - test_info.get("started", now)
+                    test_log.write(f"{line},{test_t:.3f},{test_info.get('step', 0)}\n")
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -144,6 +349,14 @@ PAGE = r"""<!DOCTYPE html>
   .legend { display:flex; gap:18px; font-size:13px; color:var(--muted); margin-top:8px; }
   .legend span::before { content:""; display:inline-block; width:14px; height:3px; margin-right:6px; vertical-align:middle; background:var(--c); }
   .hint { font-size:13px; color:var(--muted); margin-top:10px; }
+  .inp { font:inherit; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  table { width:100%; border-collapse:collapse; margin-top:16px; font-size:15px; }
+  th { text-align:left; font-weight:500; font-size:13px; color:var(--muted); padding:4px 6px; }
+  td { padding:4px 6px; border-top:1px solid var(--line); }
+  td input { width:100%; max-width:140px; font:inherit; padding:6px 8px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--text); font-variant-numeric:tabular-nums; }
+  tr.current td { background:color-mix(in srgb, var(--target) 14%, transparent); }
+  button.primary { background:var(--target); border-color:var(--target); color:#fff; }
+  .x { padding:4px 10px; }
 </style></head><body><main>
   <h1>APJ6 live speed control</h1>
   <div class="sub"><span id="dot" class="dot"></span><span id="conn">Waiting for car…</span> · logging to <span id="log"></span></div>
@@ -158,13 +371,40 @@ PAGE = r"""<!DOCTYPE html>
       <button data-v="900">900</button><button data-v="1000">1000</button>
       <button data-v="1100">1100</button><button data-v="1200">1200</button>
     </div>
-    <div class="hint">Arrow keys change the target by 10, Space stops the car. Closing this page also stops the car.</div>
+    <div class="hint">Arrow keys change the target by 10, Space stops the car. Closing this page also stops the car. Using the slider or buttons during a test stops the test.</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <strong style="font-weight:500">Test case</strong>
+      <select id="testfile" class="inp"></select>
+      <button id="teststart">Run file</button>
+      <button id="testload">Edit file</button>
+      <button id="teststop">Stop test</button>
+    </div>
+
+    <table id="steps">
+      <thead><tr><th>#</th><th>Speed</th><th>For (s)</th><th>Gap (0 = ACC default)</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="row" style="gap:8px;margin-top:10px">
+      <button id="addstep">+ Add step</button>
+      <button id="runsteps" class="primary">Run these steps</button>
+      <span style="flex:1"></span>
+      <input id="testname" class="inp" value="manual" aria-label="Test name" style="width:160px">
+      <button id="savesteps">Save as file</button>
+    </div>
+    <div class="hint" id="stepsum"></div>
+    <div style="height:6px;background:var(--line);border-radius:3px;margin-top:14px;overflow:hidden">
+      <div id="testbar" style="height:6px;width:0;background:var(--target)"></div>
+    </div>
+    <div class="hint" id="teststatus">No test running. Test files use the control.csv format (delay in ms, set_speed, set_distance, a..e).</div>
   </div>
 
   <div class="card stats">
     <div class="stat"><div class="label">Measured speed</div><div class="val" id="s_speed">–</div></div>
     <div class="stat"><div class="label">Target the car has</div><div class="val" id="s_ct">–</div></div>
-    <div class="stat"><div class="label">Motor power (out_c)</div><div class="val" id="s_pow">–</div></div>
+    <div class="stat"><div class="label">Motor power (out_d)</div><div class="val" id="s_pow">–</div></div>
     <div class="stat"><div class="label">Distance</div><div class="val" id="s_dist">–</div></div>
     <div class="stat"><div class="label">Battery</div><div class="val" id="s_bat">–</div></div>
   </div>
@@ -195,6 +435,8 @@ slider.addEventListener('input', () => setTarget(+slider.value));
 document.getElementById('stop').addEventListener('click', () => setTarget(0, true));
 document.querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => setTarget(+b.dataset.v, true)));
 document.addEventListener('keydown', e => {
+  const tag = e.target.tagName;
+  if ((tag === 'INPUT' && e.target.type !== 'range') || tag === 'SELECT' || tag === 'TEXTAREA') return;  // typing in a field
   if (e.code === 'Space') { e.preventDefault(); setTarget(0, true); }
   else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); setTarget(+slider.value + 10); }
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); setTarget(+slider.value - 10); }
@@ -229,6 +471,97 @@ function draw(hist) {
   line(1, css('--target'), 1, 2.2);
 }
 
+const sel = document.getElementById('testfile');
+async function loadTests() {
+  try {
+    const files = await (await fetch('/tests')).json();
+    sel.innerHTML = files.length ? files.map(f => `<option>${f}</option>`).join('') : '<option value="">no test CSVs found</option>';
+  } catch (e) {}
+}
+document.getElementById('teststart').addEventListener('click', async () => {
+  if (!sel.value) return;
+  const r = await fetch('/test/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({file: sel.value})});
+  const j = await r.json();
+  if (!j.ok) document.getElementById('stepsum').textContent = 'Not started: ' + j.message;
+});
+document.getElementById('teststop').addEventListener('click', () => fetch('/test/stop', {method:'POST'}));
+loadTests();
+
+// ---- step editor
+const tbody = document.querySelector('#steps tbody');
+function stepRow(st) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td class="n"></td>
+    <td><input type="number" class="sp" min="0" max="__MAX__" step="10" value="${st.speed}"></td>
+    <td><input type="number" class="du" min="0.05" step="0.5" value="${st.duration}"></td>
+    <td><input type="number" class="di" min="0" max="1500" step="10" value="${st.distance || 0}"></td>
+    <td><button class="x" title="Remove step" aria-label="Remove step">✕</button></td>`;
+  tr.querySelector('.x').addEventListener('click', () => { tr.remove(); renumber(); });
+  tr.querySelectorAll('input').forEach(i => i.addEventListener('input', renumber));
+  tbody.appendChild(tr);
+}
+function readSteps() {
+  return [...tbody.querySelectorAll('tr')].map(tr => ({
+    speed: parseFloat(tr.querySelector('.sp').value),
+    duration: parseFloat(tr.querySelector('.du').value),
+    distance: parseFloat(tr.querySelector('.di').value) || 0 }));
+}
+function renumber() {
+  [...tbody.querySelectorAll('tr')].forEach((tr, i) => tr.querySelector('.n').textContent = i + 1);
+  const st = readSteps(), total = st.reduce((a, s) => a + (isFinite(s.duration) ? s.duration : 0), 0);
+  document.getElementById('stepsum').textContent = st.length
+    ? `${st.length} steps, ${total.toFixed(1)} s in total. The car stops automatically at the end.`
+    : 'No steps yet.';
+}
+function setSteps(list) { tbody.innerHTML = ''; list.forEach(stepRow); renumber(); }
+setSteps([{speed: 900, duration: 3}, {speed: 1100, duration: 3}, {speed: 0, duration: 2}]);
+document.getElementById('addstep').addEventListener('click', () => {
+  const st = readSteps(), last = st[st.length - 1];
+  stepRow({speed: last ? last.speed : 900, duration: last ? last.duration : 3, distance: last ? last.distance : 0});
+  renumber();
+});
+async function postSteps(url) {
+  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({steps: readSteps(), name: document.getElementById('testname').value})});
+  return r.json();
+}
+let editorRunning = false;
+document.getElementById('runsteps').addEventListener('click', async () => {
+  const j = await postSteps('/test/run_steps');
+  if (!j.ok) document.getElementById('stepsum').textContent = 'Not started: ' + j.message;
+  else { editorRunning = true; renumber(); }
+});
+document.getElementById('savesteps').addEventListener('click', async () => {
+  const j = await postSteps('/test/save');
+  document.getElementById('stepsum').textContent = j.ok ? 'Saved: ' + j.file + ' (it is now in the file list too)' : 'Not saved: ' + j.message;
+  if (j.ok) { await loadTests(); sel.value = j.file; }
+});
+document.getElementById('testload').addEventListener('click', async () => {
+  if (!sel.value) return;
+  const j = await (await fetch('/test/load?file=' + encodeURIComponent(sel.value))).json();
+  if (j.ok) { setSteps(j.steps); document.getElementById('testname').value = j.name; }
+  else document.getElementById('stepsum').textContent = 'Could not load: ' + j.message;
+});
+document.getElementById('teststart').addEventListener('click', () => { editorRunning = false; }, true);
+
+function showTest(t) {
+  const st = document.getElementById('teststatus'), bar = document.getElementById('testbar');
+  if (!t) return;
+  const pct = t.total ? Math.min(100, 100 * (t.elapsed || 0) / t.total) : 0;
+  bar.style.width = pct + '%';
+  [...tbody.querySelectorAll('tr')].forEach((tr, i) =>
+    tr.classList.toggle('current', !!(t.running && editorRunning && t.status === 'running' && t.step === i + 1)));
+  if (t.running) {
+    if (t.status === 'running') {
+      st.textContent = `Running ${t.file}: step ${t.step}/${t.steps} (set_speed ${Math.round(t.set_speed)}), ` +
+        `${(t.elapsed||0).toFixed(1)} / ${t.total.toFixed(1)} s, saving to ${t.log_name}`;
+      slider.value = t.set_speed; tval.textContent = Math.round(t.set_speed);
+    } else st.textContent = `${t.file}: ${t.status}…`;
+  } else {
+    st.textContent = `${t.file}: ${t.status}` + (t.log_name && t.status !== 'waiting for car' ? ` (saved to ${t.log_name})` : '');
+  }
+}
+
 async function poll() {
   try {
     const s = await (await fetch('/state')).json();
@@ -246,13 +579,14 @@ async function poll() {
       document.getElementById('s_bat').textContent = s.latest.battery.toFixed(2) + ' V';
     }
     draw(s.history);
+    showTest(s.test);
   } catch (e) {
     document.getElementById('conn').textContent = 'Lost connection to apj6_live_control.py';
     document.getElementById('dot').className = 'dot bad';
   }
   setTimeout(poll, 200);
 }
-fetch('/set', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({target: 0})});
+fetch('/set', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({target: 0, initial: true})});
 poll();
 </script></body></html>
 """.replace("__MAX__", str(MAX_TARGET)).replace("__HIST__", str(HISTORY_S))
@@ -274,6 +608,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             self._send(200, PAGE, "text/html; charset=utf-8")
+        elif self.path == "/tests":
+            self._send(200, json.dumps(list_tests()), "application/json")
+        elif self.path.startswith("/test/load?file="):
+            from urllib.parse import unquote
+            path = unquote(self.path.split("=", 1)[1])
+            if path not in list_tests():
+                self._send(404, json.dumps({"ok": False, "message": "unknown test file"}), "application/json")
+                return
+            try:
+                steps = [{"duration": d, "speed": sp, "distance": dist} for d, sp, dist, _ in read_test(path)]
+                body = {"ok": True, "steps": steps, "name": os.path.splitext(os.path.basename(path))[0]}
+            except (OSError, ValueError) as err:
+                body = {"ok": False, "message": str(err)}
+            self._send(200, json.dumps(body), "application/json")
         elif self.path == "/state":
             now = time.time()
             with lock:
@@ -284,30 +632,78 @@ class Handler(BaseHTTPRequestHandler):
                     "latest": state["latest"],
                     "history": state["history"],
                     "log_name": state["log_name"],
+                    "test": state["test"],
                 })
             self._send(200, body, "application/json")
         else:
             self._send(404, "not found", "text/plain")
 
+    def _body(self):
+        length = int(self.headers.get("Content-Length", 0))
+        return json.loads(self.rfile.read(length) or b"{}")
+
     def do_POST(self):
+        if self.path == "/test/start":
+            try:
+                path = str(self._body()["file"])
+            except (ValueError, KeyError, json.JSONDecodeError):
+                self._send(400, "bad request", "text/plain")
+                return
+            if path not in list_tests():
+                self._send(200, json.dumps({"ok": False, "message": "unknown test file"}), "application/json")
+                return
+            ok, msg = start_test(path)
+            self._send(200, json.dumps({"ok": ok, "message": msg}), "application/json")
+            return
+        if self.path in ("/test/run_steps", "/test/save"):
+            try:
+                body = self._body()
+                steps = steps_from_json(body.get("steps", []))
+                name = safe_name(body.get("name", "manual"))
+            except (ValueError, json.JSONDecodeError) as err:
+                self._send(200, json.dumps({"ok": False, "message": str(err)}), "application/json")
+                return
+            if self.path == "/test/save":
+                path = save_test(name, steps)
+                self._send(200, json.dumps({"ok": True, "message": f"saved as {path}", "file": path}), "application/json")
+            else:
+                ok, msg = start_test(steps=steps, name=name)
+                self._send(200, json.dumps({"ok": ok, "message": msg}), "application/json")
+            return
+        if self.path == "/test/stop":
+            if stop_test():
+                set_command(0.0)
+            self._send(200, "{}", "application/json")
+            return
         if self.path != "/set":
             self._send(404, "not found", "text/plain")
             return
         try:
-            length = int(self.headers.get("Content-Length", 0))
-            target = float(json.loads(self.rfile.read(length))["target"])
+            body = self._body()
+            target = float(body["target"])
         except (ValueError, KeyError, json.JSONDecodeError):
             self._send(400, "bad request", "text/plain")
             return
-        target = max(0.0, min(float(MAX_TARGET), target))
         with lock:
-            state["target"] = target
             state["last_page"] = time.time()
-        print(f"Target speed: {target:.0f}")
+            test_running = bool(state["test"] and state["test"].get("running"))
+        if body.get("initial") and test_running:
+            self._send(200, "{}", "application/json")   # page (re)opened during a test: keep the test going
+            return
+        if stop_test():
+            print("Manual input: test stopped")
+        set_command(target)
+        with lock:
+            state["last_page"] = time.time()
+        print(f"Target speed: {state['target']:.0f}")
         self._send(200, "{}", "application/json")
 
 
 def main():
+    ap = argparse.ArgumentParser(description="Live control of the APJ6 car from the browser.")
+    ap.add_argument("--test", metavar="CSV", help="start this test case as soon as a car is connected")
+    args = ap.parse_args()
+
     log_name = pick_log_name()
     state["log_name"] = log_name
 
@@ -321,12 +717,16 @@ def main():
     print(f"Listening for the car on UDP port {UDP_PORT}, logging to {log_name}")
     print(f"Open {url} in your browser. Press Ctrl+C to stop.")
     threading.Thread(target=lambda: (time.sleep(0.5), webbrowser.open(url)), daemon=True).start()
+    if args.test:
+        ok, msg = start_test(args.test)
+        print(f"Test {args.test}: {msg}" + ("" if ok else " (not started)"))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         print("Stopping the car...")
+        test_stop.set()
         with lock:
             state["target"] = 0.0
             cars = list(state["cars"])
@@ -339,6 +739,7 @@ def main():
             time.sleep(0.05)
         server.server_close()
         sock.close()
+        close_test_log("stopped")
 
 
 if __name__ == "__main__":
