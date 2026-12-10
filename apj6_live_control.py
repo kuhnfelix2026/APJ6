@@ -347,9 +347,10 @@ def udp_loop(sock, log_name):
 
         now = time.time()
         with lock:
-            if now - state["last_page"] > STALE_PAGE_S and state["target"] != 0:
-                print("Web page went quiet: target set to 0")
+            if now - state["last_page"] > STALE_PAGE_S and (state["target"] != 0 or any(state["inputs"])):
+                print("Web page went quiet: target and inputs a..e set to 0")
                 state["target"] = 0.0
+                state["inputs"] = [0.0] * 5      # a..e too: a test may drive the car through input a
                 if state["test"] and state["test"].get("running"):
                     test_stop.set()
             target = state["target"]
